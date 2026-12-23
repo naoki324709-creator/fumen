@@ -30,7 +30,8 @@ button:disabled{opacity:.35;cursor:default}
 <p>演奏動画のスクショから譜面だけを切り抜き、A4に並べます。</p>
 <label class="pick main">スクショを選ぶ<input type="file" id="file" accept="image/*" multiple></label>
 <p id="msg" role="status" style="margin:12px 0 0;font-weight:700;overflow-wrap:anywhere" hidden></p>
-<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。<br>写真を選んだら、右上の「追加」や「完了」（チェック）を押してください。　v2</p>
+<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。<br>写真を選んだら、右上の「追加」や「完了」（チェック）を押してください。　v3</p>
+<p id="line" style="margin:12px 0 0" hidden><a class="pick" style="color:inherit" href="?openExternalBrowser=1">Safariで開く</a><br><span style="font-size:14px">LINEの中ではPDFの保存がうまくいかないことがあります。</span></p>
 </div>
 <svg id="art" viewBox="0 0 420 230" role="img" aria-label="動画のスクショから譜面だけがA4用紙に並ぶ図"></svg>
 </div></header>
@@ -58,152 +59,599 @@ button:disabled{opacity:.35;cursor:default}
 <p class="small" id="tip" style="margin-top:12px">ページ画像を長押し（PCは右クリック）すると、画像として保存できます。</p>
 <div id="pages"></div></div></section>
 <script>
-{
-const $=i=>document.getElementById(i);
-if(!Element.prototype.replaceChildren)Element.prototype.replaceChildren=function(...a){this.textContent='';this.append(...a)};
-const ver=()=>{const m=navigator.userAgent.match(/Version\/[\d.]+/);return m?m[0]:navigator.userAgent.slice(-60)};
-const oops=e=>say('エラー：'+(e&&(e.message||e.name)||e)+'（'+ver()+'）');
-addEventListener('error',e=>oops(e.error||e.message));addEventListener('unhandledrejection',e=>oops(e.reason));
-// 見出しの図
-{let s='<rect x="6" y="14" width="190" height="130" rx="6" fill="#111"/><rect x="6" y="28" width="190" height="60" fill="#dcc9a6"/><path d="M6 52q40-26 80 0v36H6z" fill="#b9691c"/><circle cx="64" cy="70" r="12" fill="#20130a"/><path d="M60 62l136-14v12L60 74z" fill="#3a2010"/><rect x="6" y="88" width="190" height="42" fill="#fff"/>';
-const st=(x,y,w)=>{let r='';for(let k=0;k<6;k++)r+=`<path d="M${x} ${y+k*5}h${w}" stroke="#22160d" stroke-width=".8"/>`;for(let k=0;k<9;k++)r+=`<circle cx="${x+10+k*(w-18)/8}" cy="${y+[25,15,10,5,10,20,5,0,10][k]}" r="2.6" fill="#98280f"/>`;return r};
-s+=st(16,96,170)+'<path d="M210 110h26m-9-9l9 9-9 9" fill="none" stroke="#22160d" stroke-width="5"/><path d="M256 12h152v212H256z" fill="#0003"/><path d="M250 6h152v212H250z" fill="#fff"/>';
-for(let k=0;k<5;k++)s+=st(262,18+k*40,128);$('art').innerHTML=s}
-
-let rows=[],n=0,job=0,pages=[],dl=null;
-const lut=new Uint8ClampedArray(256).map((_,v)=>(v-20)/218*255);
-const say=t=>{$('msg').textContent=t;$('msg').hidden=!t};
-const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
-
-// 譜面の位置を探す: 下の黒帯の上から、白い行が続く範囲を上へたどる
-function detect(c){
-  const w=c.width,h=c.height,d=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data;
-  const lum=(x,y)=>{const i=(y*w+x)*4;return d[i]*.3+d[i+1]*.59+d[i+2]*.11};
-  const dark=x=>{for(let y=0;y<h;y+=4)if(lum(x,y)>45)return false;return true};
-  let L=0,R=w-1;while(L<w/3&&dark(L))L++;while(R>w*2/3&&dark(R))R--;
-  const white=new Float32Array(h);
-  for(let y=0;y<h;y++){let k=0,t=0;for(let x=L;x<=R;x+=2){const i=(y*w+x)*4;t++;if(Math.min(d[i],d[i+1],d[i+2])>232)k++}white[y]=k/t}
-  const gap=Math.max(8,h*.009);let best=null,s=-1,last=-1;
-  for(let y=0;y<=h;y++){
-    if(y<h&&white[y]>.6){if(s<0)s=y;last=y}
-    else if(s>=0&&(y===h||y-last>gap)){if(!best||last-s>=best[1]-best[0]||last>h*.5&&best[1]<h*.5)best=[s,last];s=-1}
-  }
-  const ok=best&&best[1]-best[0]>h*.08;
-  if(!ok)return{t:.6,b:.9,L:L/w,R:(R+1)/w,ok:false};
-  return{t:(best[0]+h*.004)/h,b:(best[1]-h*.001)/h,L:L/w,R:(R+1)/w,ok:true};
-}
-// 余白を詰める
-function trim(r){
-  const c=r.c,w=c.width,h=c.height,x0=Math.round(r.L*w),W=Math.round((r.R-r.L)*w),y0=Math.round(r.t*h),H=Math.max(4,Math.round((r.b-r.t)*h));
-  const g=c.getContext('2d',{willReadFrequently:true}).getImageData(x0,y0,W,H),d=g.data,m=Math.round(W*.01);
-  const col=new Uint16Array(W),row=new Uint16Array(H);
-  for(let y=0;y<H;y++)for(let x=m;x<W-m;x++){const i=(y*W+x)*4;if(d[i]*.3+d[i+1]*.59+d[i+2]*.11<140){col[x]++;row[y]++}}
-  let l=col.findIndex(v=>v>1),a=row.findIndex(v=>v>1),e=W-1,b=H-1;
-  if(l<0||a<0){l=0;a=0}else{while(col[e]<2)e--;while(row[b]<2)b--}
-  r.box={x:x0,y:Math.max(y0,y0+a-4),w:W,h:Math.min(H,b+5)-Math.max(0,a-4),l:l/W,r:(e+1)/W};
-}
-// 選んだ譜面を同じ縮尺で白く整えて描く
-function strip(r,l,rr,width){
-  const b=r.box,sx=b.x+l*b.w,sw=(rr-l)*b.w,k=width/sw,c=mk(Math.round(width),Math.max(1,Math.round(b.h*k))),g=c.getContext('2d',{willReadFrequently:true});
-  g.imageSmoothingQuality='high';g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(r.c,sx,b.y,sw,b.h,0,0,c.width,c.height);
-  const im=g.getImageData(0,0,c.width,c.height),d=im.data;
-  for(let i=0;i<d.length;i+=4)d[i]=d[i+1]=d[i+2]=lut[Math.round(d[i]*.3+d[i+1]*.59+d[i+2]*.11)];
-  g.putImageData(im,0,0);return c;
-}
-const span=()=>[Math.max(0,Math.min(...rows.map(r=>r.box.l))-.004),Math.min(1,Math.max(...rows.map(r=>r.box.r))+.004)];
-
-async function load(f){
-  const url=URL.createObjectURL(f);let im;
-  const open=src=>new Promise((ok,no)=>{const m=new Image(),t=setTimeout(()=>no(new Error('時間切れ')),20000);m.onload=()=>{clearTimeout(t);ok(m)};m.onerror=()=>{clearTimeout(t);no(new Error('画像を開けません'))};m.src=src});
-  try{
-    try{im=await open(url)}catch(e){im=await open(await new Promise((ok,no)=>{const q=new FileReader();q.onload=()=>ok(q.result);q.onerror=()=>no(q.error);q.readAsDataURL(f)}))}
-    const k=Math.min(1,2800/Math.max(im.naturalWidth,im.naturalHeight));
-    const c=mk(Math.round(im.naturalWidth*k),Math.round(im.naturalHeight*k));c.getContext('2d',{willReadFrequently:true}).drawImage(im,0,0,c.width,c.height);
-    const r={id:++n,name:f.name,c,...detect(c)};r.open=!r.ok;trim(r);return r}
-  finally{URL.revokeObjectURL(url)}
-}
-async function add(list){
-  const fs=[...list];if(!fs.length){say('写真を受け取れませんでした。もう一度選んでください。');return}
-  say(fs.length+'枚を受け取りました');
-  const num=new Set(fs.map(f=>f.name)).size===fs.length&&fs.every(f=>/\d/.test(f.name));
-  fs.sort((a,b)=>num?a.name.localeCompare(b.name,'ja',{numeric:true}):a.lastModified-b.lastModified);
-  let bad=0,why='';
-  for(let i=0;i<fs.length;i++){say(`読み込み中 ${i+1} / ${fs.length}`);await new Promise(r=>setTimeout(r));try{rows.push(await load(fs[i]))}catch(e){bad++;why=e&&(e.message||e.name)||''}}
-  say(bad?`${bad}枚は読み込めませんでした（${why} / ${ver()}）。`:rows.length+'枚を読み込みました。下に譜面が出ます。');draw();
-}
-function draw(){
-  $('edit').hidden=$('out').hidden=!rows.length;$('rows').replaceChildren();
-  if(!rows.length){job++;pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];$('pages').replaceChildren();return}
-  const [l,r]=span();
-  rows.forEach((o,i)=>{
-    const li=document.createElement('li'),c=strip(o,l,r,1000);c.className='crop';li.append(c);
-    const bar=document.createElement('div');bar.className='bar';
-    const s=document.createElement('span');s.className=o.ok?'small':'warn';s.textContent=`${i+1}段目　${o.ok?o.name:'譜面を自動で見つけられませんでした。位置を直してください'}`;bar.append(s);
-    const b=(t,a,f,off)=>{const e=document.createElement('button');e.textContent=t;e.setAttribute('aria-label',`${i+1}段目を${a}`);e.disabled=!!off;e.onclick=f;bar.append(e)};
-    const mv=d=>()=>{rows.splice(i+d,0,rows.splice(i,1)[0]);draw()};
-    b('↑','上へ',mv(-1),i===0);b('↓','下へ',mv(1),i===rows.length-1);
-    b(o.open?'閉じる':'位置を直す',o.open?'閉じる':'直す',()=>{o.open=!o.open;draw()});b('削除','削除',()=>{rows.splice(i,1);draw()});
-    li.append(bar);if(o.open)li.append(fixer(o));$('rows').append(li);
-  });
-  render();
-}
-function fixer(o){
-  const d=document.createElement('div');d.className='fix';const pic=document.createElement('div');pic.className='pic';
-  const c=mk(560,Math.round(560*o.c.height/o.c.width));c.getContext('2d').drawImage(o.c,0,0,c.width,c.height);
-  const A=document.createElement('i'),B=document.createElement('i');pic.append(c,A,B);d.append(pic);
-  const show=()=>{A.style.top=0;A.style.height=o.t*100+'%';B.style.bottom=0;B.style.height=(1-o.b)*100+'%'};show();
-  for(const [k,t] of [['t','上の端'],['b','下の端']]){
-    const L=document.createElement('label'),e=document.createElement('input');L.textContent=t;e.type='range';e.min=0;e.max=1000;e.id=k+o.id;e.value=o[k]*1000;
-    e.oninput=()=>{const v=e.value/1000;o[k]=k==='t'?Math.min(v,o.b-.03):Math.max(v,o.t+.03);show()};
-    e.onchange=()=>{o.ok=true;trim(o);draw()};L.append(e);d.append(L);
-  }
-  return d;
-}
-async function render(){
-  const me=++job;await new Promise(r=>setTimeout(r,30));if(me!==job)return;
-  const land=$('dir').value==='l',per=+$('num').value,mm=300/25.4,P=land?[297,210]:[210,297],W=Math.round(P[0]*mm),H=Math.round(P[1]*mm),m=8*mm;
-  const [l,r]=span(),fw=W-2*m,uh=H-2*m,gap=2*mm,tall=Math.max(...rows.map(o=>o.box.h/(o.box.w*(r-l))));
-  const width=Math.min(fw,(uh/per-gap)/tall),slot=Math.min(uh/per,width*tall*1.5),next=[];
-  for(let p=0;p<rows.length;p+=per){
-    const c=mk(W,H),g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);
-    rows.slice(p,p+per).forEach((o,i)=>{const s=strip(o,l,r,width);g.drawImage(s,Math.round((W-width)/2),Math.round(m+i*slot));s.width=0});
-    const png=await new Promise(f=>c.toBlob(f,'image/png')),jpg=await new Promise(f=>c.toBlob(f,'image/jpeg',.92));c.width=0;
-    if(me!==job){next.forEach(q=>URL.revokeObjectURL(q.url));return}
-    next.push({url:URL.createObjectURL(png),jpg,W,H,P});
-  }
-  pages.forEach(p=>URL.revokeObjectURL(p.url));pages=next;
-  $('pages').replaceChildren(...pages.map((p,i)=>{const f=document.createElement('figure'),im=new Image(),t=document.createElement('figcaption');im.src=p.url;im.alt=`${i+1}ページ目の譜面`;t.textContent=`${i+1} / ${pages.length}ページ`;f.append(im,t);return f}));
-}
-// JPEGのページをそのまま綴じたPDFを作る
-async function makePdf(){
-  const parts=[],off=[];let len=0;const put=x=>{const b=typeof x==='string'?new TextEncoder().encode(x):x;parts.push(b);len+=b.length},obj=(k,s)=>{off[k]=len;put(`${k} 0 obj\n${s}\nendobj\n`)};
-  put('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>3+i*3+' 0 R').join(' ')}]>>`);
-  for(let i=0;i<pages.length;i++){
-    const p=pages[i],k=3+i*3,w=(p.P[0]*72/25.4).toFixed(2),h=(p.P[1]*72/25.4).toFixed(2),s=`q ${w} 0 0 ${h} 0 0 cm /I Do Q`,j=new Uint8Array(await p.jpg.arrayBuffer());
-    obj(k,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h}]/Contents ${k+1} 0 R/Resources<</XObject<</I ${k+2} 0 R>>>>>>`);
-    obj(k+1,`<</Length ${s.length}>>\nstream\n${s}\nendstream`);
-    off[k+2]=len;put(`${k+2} 0 obj\n<</Type/XObject/Subtype/Image/Width ${p.W}/Height ${p.H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>\nstream\n`);put(j);put('\nendstream\nendobj\n');
-  }
-  const x=len;put(`xref\n0 ${off.length}\n0000000000 65535 f \n${off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${off.length}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
-  return new Blob(parts,{type:'application/pdf'});
-}
-self.__pdf=makePdf;
-$('pdf').onclick=async()=>{if(!pages.length)return;const b=$('pdf');b.disabled=true;try{await dl.save({filename:'ギター譜面.pdf',data:await makePdf()})}catch(e){say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。')}b.disabled=false};
-// change が届かない場合に備えて、選ばれた写真を見張る
-let busy=false;const take=async()=>{const i=$('file');if(busy||!i.files||!i.files.length)return;busy=true;try{await add(i.files)}catch(e){oops(e)}finally{i.value='';busy=false}};
-$('file').addEventListener('change',take);$('file').addEventListener('input',take);setInterval(take,1000);
-$('rev').onclick=()=>{rows.reverse();draw()};$('clr').onclick=()=>{rows=[];say('');draw()};
-for(const i of ['num','dir']){try{const v=localStorage.getItem('fumen-'+i);if(v)$(i).value=v}catch(e){}
-  $(i).onchange=()=>{try{localStorage.setItem('fumen-'+i,$(i).value)}catch(e){}if(rows.length)render()}}
-addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();add(e.dataTransfer.files)});
-dl={async save({filename,data}){
-  const f=new File([data],filename,{type:'application/pdf'});
-  // iPad・iPhoneは共有画面（「ファイルに保存」やプリント）、それ以外は普通のダウンロード
-  if(navigator.maxTouchPoints>1&&navigator.canShare&&navigator.canShare({files:[f]})){
-    try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
-  }
-  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
-}};
-$('pdf').hidden=false;$('tip').textContent='iPad・iPhoneでは「PDFを保存」のあと「“ファイル”に保存」を選びます。ページ画像の長押しで、画像としても保存できます。';
-}
+var __assign = (this && this.__assign) || function () {
+    __assign = Object.assign || function(t) {
+        for (var s, i = 1, n = arguments.length; i < n; i++) {
+            s = arguments[i];
+            for (var p in s) if (Object.prototype.hasOwnProperty.call(s, p))
+                t[p] = s[p];
+        }
+        return t;
+    };
+    return __assign.apply(this, arguments);
+};
+var __awaiter = (this && this.__awaiter) || function (thisArg, _arguments, P, generator) {
+    function adopt(value) { return value instanceof P ? value : new P(function (resolve) { resolve(value); }); }
+    return new (P || (P = Promise))(function (resolve, reject) {
+        function fulfilled(value) { try { step(generator.next(value)); } catch (e) { reject(e); } }
+        function rejected(value) { try { step(generator["throw"](value)); } catch (e) { reject(e); } }
+        function step(result) { result.done ? resolve(result.value) : adopt(result.value).then(fulfilled, rejected); }
+        step((generator = generator.apply(thisArg, _arguments || [])).next());
+    });
+};
+var __generator = (this && this.__generator) || function (thisArg, body) {
+    var _ = { label: 0, sent: function() { if (t[0] & 1) throw t[1]; return t[1]; }, trys: [], ops: [] }, f, y, t, g;
+    return g = { next: verb(0), "throw": verb(1), "return": verb(2) }, typeof Symbol === "function" && (g[Symbol.iterator] = function() { return this; }), g;
+    function verb(n) { return function (v) { return step([n, v]); }; }
+    function step(op) {
+        if (f) throw new TypeError("Generator is already executing.");
+        while (g && (g = 0, op[0] && (_ = 0)), _) try {
+            if (f = 1, y && (t = op[0] & 2 ? y["return"] : op[0] ? y["throw"] || ((t = y["return"]) && t.call(y), 0) : y.next) && !(t = t.call(y, op[1])).done) return t;
+            if (y = 0, t) op = [op[0] & 2, t.value];
+            switch (op[0]) {
+                case 0: case 1: t = op; break;
+                case 4: _.label++; return { value: op[1], done: false };
+                case 5: _.label++; y = op[1]; op = [0]; continue;
+                case 7: op = _.ops.pop(); _.trys.pop(); continue;
+                default:
+                    if (!(t = _.trys, t = t.length > 0 && t[t.length - 1]) && (op[0] === 6 || op[0] === 2)) { _ = 0; continue; }
+                    if (op[0] === 3 && (!t || (op[1] > t[0] && op[1] < t[3]))) { _.label = op[1]; break; }
+                    if (op[0] === 6 && _.label < t[1]) { _.label = t[1]; t = op; break; }
+                    if (t && _.label < t[2]) { _.label = t[2]; _.ops.push(op); break; }
+                    if (t[2]) _.ops.pop();
+                    _.trys.pop(); continue;
+            }
+            op = body.call(thisArg, _);
+        } catch (e) { op = [6, e]; y = 0; } finally { f = t = 0; }
+        if (op[0] & 5) throw op[1]; return { value: op[0] ? op[1] : void 0, done: true };
+    }
+};
+var __read = (this && this.__read) || function (o, n) {
+    var m = typeof Symbol === "function" && o[Symbol.iterator];
+    if (!m) return o;
+    var i = m.call(o), r, ar = [], e;
+    try {
+        while ((n === void 0 || n-- > 0) && !(r = i.next()).done) ar.push(r.value);
+    }
+    catch (error) { e = { error: error }; }
+    finally {
+        try {
+            if (r && !r.done && (m = i["return"])) m.call(i);
+        }
+        finally { if (e) throw e.error; }
+    }
+    return ar;
+};
+var __spreadArray = (this && this.__spreadArray) || function (to, from, pack) {
+    if (pack || arguments.length === 2) for (var i = 0, l = from.length, ar; i < l; i++) {
+        if (ar || !(i in from)) {
+            if (!ar) ar = Array.prototype.slice.call(from, 0, i);
+            ar[i] = from[i];
+        }
+    }
+    return to.concat(ar || Array.prototype.slice.call(from));
+};
+var __values = (this && this.__values) || function(o) {
+    var s = typeof Symbol === "function" && Symbol.iterator, m = s && o[s], i = 0;
+    if (m) return m.call(o);
+    if (o && typeof o.length === "number") return {
+        next: function () {
+            if (o && i >= o.length) o = void 0;
+            return { value: o && o[i++], done: !o };
+        }
+    };
+    throw new TypeError(s ? "Object is not iterable." : "Symbol.iterator is not defined.");
+};
+(function () {
+    "use strict";
+    var e_1, _a;
+    var _this = this;
+    var $ = function (i) { return document.getElementById(i); };
+    if (!Element.prototype.replaceChildren)
+        Element.prototype.replaceChildren = function () {
+            var a = [];
+            for (var _i = 0; _i < arguments.length; _i++) {
+                a[_i] = arguments[_i];
+            }
+            this.textContent = '';
+            this.append.apply(this, __spreadArray([], __read(a), false));
+        };
+    var ver = function () { var u = navigator.userAgent, m = u.match(/OS [\d_]+/), v = u.match(/(Version|Line)\/[\d.]+/); return (m ? m[0] : '') + ' ' + (v ? v[0] : ''); };
+    var oops = function (e) { return say('エラー：' + (e && (e.message || e.name) || e) + '（' + ver() + '）'); };
+    addEventListener('error', function (e) { return oops(e.error || e.message); });
+    addEventListener('unhandledrejection', function (e) { return oops(e.reason); });
+    // 見出しの図
+    {
+        var s = '<rect x="6" y="14" width="190" height="130" rx="6" fill="#111"/><rect x="6" y="28" width="190" height="60" fill="#dcc9a6"/><path d="M6 52q40-26 80 0v36H6z" fill="#b9691c"/><circle cx="64" cy="70" r="12" fill="#20130a"/><path d="M60 62l136-14v12L60 74z" fill="#3a2010"/><rect x="6" y="88" width="190" height="42" fill="#fff"/>';
+        var st = function (x, y, w) { var r = ''; for (var k = 0; k < 6; k++)
+            r += "<path d=\"M".concat(x, " ").concat(y + k * 5, "h").concat(w, "\" stroke=\"#22160d\" stroke-width=\".8\"/>"); for (var k = 0; k < 9; k++)
+            r += "<circle cx=\"".concat(x + 10 + k * (w - 18) / 8, "\" cy=\"").concat(y + [25, 15, 10, 5, 10, 20, 5, 0, 10][k], "\" r=\"2.6\" fill=\"#98280f\"/>"); return r; };
+        s += st(16, 96, 170) + '<path d="M210 110h26m-9-9l9 9-9 9" fill="none" stroke="#22160d" stroke-width="5"/><path d="M256 12h152v212H256z" fill="#0003"/><path d="M250 6h152v212H250z" fill="#fff"/>';
+        for (var k = 0; k < 5; k++)
+            s += st(262, 18 + k * 40, 128);
+        $('art').innerHTML = s;
+    }
+    var rows = [], n = 0, job = 0, pages = [], dl = null;
+    var lut = new Uint8ClampedArray(256).map(function (_, v) { return (v - 20) / 218 * 255; });
+    var say = function (t) { $('msg').textContent = t; $('msg').hidden = !t; };
+    var mk = function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+    // 譜面の位置を探す: 下の黒帯の上から、白い行が続く範囲を上へたどる
+    function detect(c) {
+        var w = c.width, h = c.height, d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+        var lum = function (x, y) { var i = (y * w + x) * 4; return d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; };
+        var dark = function (x) { for (var y = 0; y < h; y += 4)
+            if (lum(x, y) > 45)
+                return false; return true; };
+        var L = 0, R = w - 1;
+        while (L < w / 3 && dark(L))
+            L++;
+        while (R > w * 2 / 3 && dark(R))
+            R--;
+        var white = new Float32Array(h);
+        for (var y = 0; y < h; y++) {
+            var k = 0, t = 0;
+            for (var x = L; x <= R; x += 2) {
+                var i = (y * w + x) * 4;
+                t++;
+                if (Math.min(d[i], d[i + 1], d[i + 2]) > 232)
+                    k++;
+            }
+            white[y] = k / t;
+        }
+        var gap = Math.max(8, h * .009);
+        var best = null, s = -1, last = -1;
+        for (var y = 0; y <= h; y++) {
+            if (y < h && white[y] > .6) {
+                if (s < 0)
+                    s = y;
+                last = y;
+            }
+            else if (s >= 0 && (y === h || y - last > gap)) {
+                if (!best || last - s >= best[1] - best[0] || last > h * .5 && best[1] < h * .5)
+                    best = [s, last];
+                s = -1;
+            }
+        }
+        var ok = best && best[1] - best[0] > h * .08;
+        if (!ok)
+            return { t: .6, b: .9, L: L / w, R: (R + 1) / w, ok: false };
+        return { t: (best[0] + h * .004) / h, b: (best[1] - h * .001) / h, L: L / w, R: (R + 1) / w, ok: true };
+    }
+    // 余白を詰める
+    function trim(r) {
+        var c = r.c, w = c.width, h = c.height, x0 = Math.round(r.L * w), W = Math.round((r.R - r.L) * w), y0 = Math.round(r.t * h), H = Math.max(4, Math.round((r.b - r.t) * h));
+        var g = c.getContext('2d', { willReadFrequently: true }).getImageData(x0, y0, W, H), d = g.data, m = Math.round(W * .01);
+        var col = new Uint16Array(W), row = new Uint16Array(H);
+        for (var y = 0; y < H; y++)
+            for (var x = m; x < W - m; x++) {
+                var i = (y * W + x) * 4;
+                if (d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11 < 140) {
+                    col[x]++;
+                    row[y]++;
+                }
+            }
+        var l = col.findIndex(function (v) { return v > 1; }), a = row.findIndex(function (v) { return v > 1; }), e = W - 1, b = H - 1;
+        if (l < 0 || a < 0) {
+            l = 0;
+            a = 0;
+        }
+        else {
+            while (col[e] < 2)
+                e--;
+            while (row[b] < 2)
+                b--;
+        }
+        r.box = { x: x0, y: Math.max(y0, y0 + a - 4), w: W, h: Math.min(H, b + 5) - Math.max(0, a - 4), l: l / W, r: (e + 1) / W };
+    }
+    // 選んだ譜面を同じ縮尺で白く整えて描く
+    function strip(r, l, rr, width) {
+        var b = r.box, sx = b.x + l * b.w, sw = (rr - l) * b.w, k = width / sw, c = mk(Math.round(width), Math.max(1, Math.round(b.h * k))), g = c.getContext('2d', { willReadFrequently: true });
+        g.imageSmoothingQuality = 'high';
+        g.fillStyle = '#fff';
+        g.fillRect(0, 0, c.width, c.height);
+        g.drawImage(r.c, sx, b.y, sw, b.h, 0, 0, c.width, c.height);
+        var im = g.getImageData(0, 0, c.width, c.height), d = im.data;
+        for (var i = 0; i < d.length; i += 4)
+            d[i] = d[i + 1] = d[i + 2] = lut[Math.round(d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11)];
+        g.putImageData(im, 0, 0);
+        return c;
+    }
+    var span = function () { return [Math.max(0, Math.min.apply(Math, __spreadArray([], __read(rows.map(function (r) { return r.box.l; })), false)) - .004), Math.min(1, Math.max.apply(Math, __spreadArray([], __read(rows.map(function (r) { return r.box.r; })), false)) + .004)]; };
+    function load(f) {
+        return __awaiter(this, void 0, void 0, function () {
+            var url, im, open, e_2, _a, k, c, r;
+            return __generator(this, function (_b) {
+                switch (_b.label) {
+                    case 0:
+                        url = URL.createObjectURL(f);
+                        open = function (src) { return new Promise(function (ok, no) { var m = new Image(), t = setTimeout(function () { return no(new Error('時間切れ')); }, 20000); m.onload = function () { clearTimeout(t); ok(m); }; m.onerror = function () { clearTimeout(t); no(new Error('画像を開けません')); }; m.src = src; }); };
+                        _b.label = 1;
+                    case 1:
+                        _b.trys.push([1, , 8, 9]);
+                        _b.label = 2;
+                    case 2:
+                        _b.trys.push([2, 4, , 7]);
+                        return [4 /*yield*/, open(url)];
+                    case 3:
+                        im = _b.sent();
+                        return [3 /*break*/, 7];
+                    case 4:
+                        e_2 = _b.sent();
+                        _a = open;
+                        return [4 /*yield*/, new Promise(function (ok, no) { var q = new FileReader(); q.onload = function () { return ok(q.result); }; q.onerror = function () { return no(q.error); }; q.readAsDataURL(f); })];
+                    case 5: return [4 /*yield*/, _a.apply(void 0, [_b.sent()])];
+                    case 6:
+                        im = _b.sent();
+                        return [3 /*break*/, 7];
+                    case 7:
+                        k = Math.min(1, 2800 / Math.max(im.naturalWidth, im.naturalHeight));
+                        c = mk(Math.round(im.naturalWidth * k), Math.round(im.naturalHeight * k));
+                        c.getContext('2d', { willReadFrequently: true }).drawImage(im, 0, 0, c.width, c.height);
+                        r = __assign({ id: ++n, name: f.name, c: c }, detect(c));
+                        r.open = !r.ok;
+                        trim(r);
+                        return [2 /*return*/, r];
+                    case 8:
+                        URL.revokeObjectURL(url);
+                        return [7 /*endfinally*/];
+                    case 9: return [2 /*return*/];
+                }
+            });
+        });
+    }
+    function add(list) {
+        return __awaiter(this, void 0, void 0, function () {
+            var fs, num, bad, why, i, _a, _b, e_3;
+            return __generator(this, function (_c) {
+                switch (_c.label) {
+                    case 0:
+                        fs = __spreadArray([], __read(list), false);
+                        if (!fs.length) {
+                            say('写真を受け取れませんでした。もう一度選んでください。');
+                            return [2 /*return*/];
+                        }
+                        say(fs.length + '枚を受け取りました');
+                        num = new Set(fs.map(function (f) { return f.name; })).size === fs.length && fs.every(function (f) { return /\d/.test(f.name); });
+                        fs.sort(function (a, b) { return num ? a.name.localeCompare(b.name, 'ja', { numeric: true }) : a.lastModified - b.lastModified; });
+                        bad = 0, why = '';
+                        i = 0;
+                        _c.label = 1;
+                    case 1:
+                        if (!(i < fs.length)) return [3 /*break*/, 7];
+                        say("\u8AAD\u307F\u8FBC\u307F\u4E2D ".concat(i + 1, " / ").concat(fs.length));
+                        return [4 /*yield*/, new Promise(function (r) { return setTimeout(r); })];
+                    case 2:
+                        _c.sent();
+                        _c.label = 3;
+                    case 3:
+                        _c.trys.push([3, 5, , 6]);
+                        _b = (_a = rows).push;
+                        return [4 /*yield*/, load(fs[i])];
+                    case 4:
+                        _b.apply(_a, [_c.sent()]);
+                        return [3 /*break*/, 6];
+                    case 5:
+                        e_3 = _c.sent();
+                        bad++;
+                        why = e_3 && (e_3.message || e_3.name) || '';
+                        return [3 /*break*/, 6];
+                    case 6:
+                        i++;
+                        return [3 /*break*/, 1];
+                    case 7:
+                        say(bad ? "".concat(bad, "\u679A\u306F\u8AAD\u307F\u8FBC\u3081\u307E\u305B\u3093\u3067\u3057\u305F\uFF08").concat(why, " / ").concat(ver(), "\uFF09\u3002") : rows.length + '枚を読み込みました。下に譜面が出ます。');
+                        draw();
+                        return [2 /*return*/];
+                }
+            });
+        });
+    }
+    function draw() {
+        $('edit').hidden = $('out').hidden = !rows.length;
+        $('rows').replaceChildren();
+        if (!rows.length) {
+            job++;
+            pages.forEach(function (p) { return URL.revokeObjectURL(p.url); });
+            pages = [];
+            $('pages').replaceChildren();
+            return;
+        }
+        var _a = __read(span(), 2), l = _a[0], r = _a[1];
+        rows.forEach(function (o, i) {
+            var li = document.createElement('li'), c = strip(o, l, r, 1000);
+            c.className = 'crop';
+            li.append(c);
+            var bar = document.createElement('div');
+            bar.className = 'bar';
+            var s = document.createElement('span');
+            s.className = o.ok ? 'small' : 'warn';
+            s.textContent = "".concat(i + 1, "\u6BB5\u76EE\u3000").concat(o.ok ? o.name : '譜面を自動で見つけられませんでした。位置を直してください');
+            bar.append(s);
+            var b = function (t, a, f, off) { var e = document.createElement('button'); e.textContent = t; e.setAttribute('aria-label', "".concat(i + 1, "\u6BB5\u76EE\u3092").concat(a)); e.disabled = !!off; e.onclick = f; bar.append(e); };
+            var mv = function (d) { return function () { rows.splice(i + d, 0, rows.splice(i, 1)[0]); draw(); }; };
+            b('↑', '上へ', mv(-1), i === 0);
+            b('↓', '下へ', mv(1), i === rows.length - 1);
+            b(o.open ? '閉じる' : '位置を直す', o.open ? '閉じる' : '直す', function () { o.open = !o.open; draw(); });
+            b('削除', '削除', function () { rows.splice(i, 1); draw(); });
+            li.append(bar);
+            if (o.open)
+                li.append(fixer(o));
+            $('rows').append(li);
+        });
+        render();
+    }
+    function fixer(o) {
+        var e_4, _a;
+        var d = document.createElement('div');
+        d.className = 'fix';
+        var pic = document.createElement('div');
+        pic.className = 'pic';
+        var c = mk(560, Math.round(560 * o.c.height / o.c.width));
+        c.getContext('2d').drawImage(o.c, 0, 0, c.width, c.height);
+        var A = document.createElement('i'), B = document.createElement('i');
+        pic.append(c, A, B);
+        d.append(pic);
+        var show = function () { A.style.top = 0; A.style.height = o.t * 100 + '%'; B.style.bottom = 0; B.style.height = (1 - o.b) * 100 + '%'; };
+        show();
+        var _loop_2 = function (k, t) {
+            var L = document.createElement('label'), e = document.createElement('input');
+            L.textContent = t;
+            e.type = 'range';
+            e.min = 0;
+            e.max = 1000;
+            e.id = k + o.id;
+            e.value = o[k] * 1000;
+            e.oninput = function () { var v = e.value / 1000; o[k] = k === 't' ? Math.min(v, o.b - .03) : Math.max(v, o.t + .03); show(); };
+            e.onchange = function () { o.ok = true; trim(o); draw(); };
+            L.append(e);
+            d.append(L);
+        };
+        try {
+            for (var _b = __values([['t', '上の端'], ['b', '下の端']]), _c = _b.next(); !_c.done; _c = _b.next()) {
+                var _d = __read(_c.value, 2), k = _d[0], t = _d[1];
+                _loop_2(k, t);
+            }
+        }
+        catch (e_4_1) { e_4 = { error: e_4_1 }; }
+        finally {
+            try {
+                if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+            }
+            finally { if (e_4) throw e_4.error; }
+        }
+        return d;
+    }
+    function render() {
+        return __awaiter(this, void 0, void 0, function () {
+            var me, land, per, mm, P, W, H, m, _a, l, r, fw, uh, gap, tall, width, slot, next, _loop_3, p, state_1;
+            var _b;
+            return __generator(this, function (_c) {
+                switch (_c.label) {
+                    case 0:
+                        me = ++job;
+                        return [4 /*yield*/, new Promise(function (r) { return setTimeout(r, 30); })];
+                    case 1:
+                        _c.sent();
+                        if (me !== job)
+                            return [2 /*return*/];
+                        land = $('dir').value === 'l', per = +$('num').value, mm = 300 / 25.4, P = land ? [297, 210] : [210, 297], W = Math.round(P[0] * mm), H = Math.round(P[1] * mm), m = 8 * mm;
+                        _a = __read(span(), 2), l = _a[0], r = _a[1], fw = W - 2 * m, uh = H - 2 * m, gap = 2 * mm, tall = Math.max.apply(Math, __spreadArray([], __read(rows.map(function (o) { return o.box.h / (o.box.w * (r - l)); })), false));
+                        width = Math.min(fw, (uh / per - gap) / tall), slot = Math.min(uh / per, width * tall * 1.5), next = [];
+                        _loop_3 = function (p) {
+                            var c, g, png, jpg;
+                            return __generator(this, function (_d) {
+                                switch (_d.label) {
+                                    case 0:
+                                        c = mk(W, H), g = c.getContext('2d');
+                                        g.fillStyle = '#fff';
+                                        g.fillRect(0, 0, W, H);
+                                        rows.slice(p, p + per).forEach(function (o, i) { var s = strip(o, l, r, width); g.drawImage(s, Math.round((W - width) / 2), Math.round(m + i * slot)); s.width = 0; });
+                                        return [4 /*yield*/, new Promise(function (f) { return c.toBlob(f, 'image/png'); })];
+                                    case 1:
+                                        png = _d.sent();
+                                        return [4 /*yield*/, new Promise(function (f) { return c.toBlob(f, 'image/jpeg', .92); })];
+                                    case 2:
+                                        jpg = _d.sent();
+                                        c.width = 0;
+                                        if (me !== job) {
+                                            next.forEach(function (q) { return URL.revokeObjectURL(q.url); });
+                                            return [2 /*return*/, { value: void 0 }];
+                                        }
+                                        next.push({ url: URL.createObjectURL(png), jpg: jpg, W: W, H: H, P: P });
+                                        return [2 /*return*/];
+                                }
+                            });
+                        };
+                        p = 0;
+                        _c.label = 2;
+                    case 2:
+                        if (!(p < rows.length)) return [3 /*break*/, 5];
+                        return [5 /*yield**/, _loop_3(p)];
+                    case 3:
+                        state_1 = _c.sent();
+                        if (typeof state_1 === "object")
+                            return [2 /*return*/, state_1.value];
+                        _c.label = 4;
+                    case 4:
+                        p += per;
+                        return [3 /*break*/, 2];
+                    case 5:
+                        pages.forEach(function (p) { return URL.revokeObjectURL(p.url); });
+                        pages = next;
+                        (_b = $('pages')).replaceChildren.apply(_b, __spreadArray([], __read(pages.map(function (p, i) { var f = document.createElement('figure'), im = new Image(), t = document.createElement('figcaption'); im.src = p.url; im.alt = "".concat(i + 1, "\u30DA\u30FC\u30B8\u76EE\u306E\u8B5C\u9762"); t.textContent = "".concat(i + 1, " / ").concat(pages.length, "\u30DA\u30FC\u30B8"); f.append(im, t); return f; })), false));
+                        return [2 /*return*/];
+                }
+            });
+        });
+    }
+    // JPEGのページをそのまま綴じたPDFを作る
+    function makePdf() {
+        return __awaiter(this, void 0, void 0, function () {
+            var parts, off, len, put, obj, i, p, k, w, h, s, j, _a, x;
+            return __generator(this, function (_b) {
+                switch (_b.label) {
+                    case 0:
+                        parts = [], off = [];
+                        len = 0;
+                        put = function (x) { var b = typeof x === 'string' ? new TextEncoder().encode(x) : x; parts.push(b); len += b.length; }, obj = function (k, s) { off[k] = len; put("".concat(k, " 0 obj\n").concat(s, "\nendobj\n")); };
+                        put('%PDF-1.4\n');
+                        obj(1, '<</Type/Catalog/Pages 2 0 R>>');
+                        obj(2, "<</Type/Pages/Count ".concat(pages.length, "/Kids[").concat(pages.map(function (_, i) { return 3 + i * 3 + ' 0 R'; }).join(' '), "]>>"));
+                        i = 0;
+                        _b.label = 1;
+                    case 1:
+                        if (!(i < pages.length)) return [3 /*break*/, 4];
+                        p = pages[i], k = 3 + i * 3, w = (p.P[0] * 72 / 25.4).toFixed(2), h = (p.P[1] * 72 / 25.4).toFixed(2), s = "q ".concat(w, " 0 0 ").concat(h, " 0 0 cm /I Do Q");
+                        _a = Uint8Array.bind;
+                        return [4 /*yield*/, p.jpg.arrayBuffer()];
+                    case 2:
+                        j = new (_a.apply(Uint8Array, [void 0, _b.sent()]))();
+                        obj(k, "<</Type/Page/Parent 2 0 R/MediaBox[0 0 ".concat(w, " ").concat(h, "]/Contents ").concat(k + 1, " 0 R/Resources<</XObject<</I ").concat(k + 2, " 0 R>>>>>>"));
+                        obj(k + 1, "<</Length ".concat(s.length, ">>\nstream\n").concat(s, "\nendstream"));
+                        off[k + 2] = len;
+                        put("".concat(k + 2, " 0 obj\n<</Type/XObject/Subtype/Image/Width ").concat(p.W, "/Height ").concat(p.H, "/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ").concat(j.length, ">>\nstream\n"));
+                        put(j);
+                        put('\nendstream\nendobj\n');
+                        _b.label = 3;
+                    case 3:
+                        i++;
+                        return [3 /*break*/, 1];
+                    case 4:
+                        x = len;
+                        put("xref\n0 ".concat(off.length, "\n0000000000 65535 f \n").concat(off.slice(1).map(function (o) { return String(o).padStart(10, '0') + ' 00000 n \n'; }).join(''), "trailer\n<</Size ").concat(off.length, "/Root 1 0 R>>\nstartxref\n").concat(x, "\n%%EOF"));
+                        return [2 /*return*/, new Blob(parts, { type: 'application/pdf' })];
+                }
+            });
+        });
+    }
+    self.__pdf = makePdf;
+    $('pdf').onclick = function () { return __awaiter(_this, void 0, void 0, function () {
+        var b, _a, _b, e_5;
+        var _c;
+        return __generator(this, function (_d) {
+            switch (_d.label) {
+                case 0:
+                    if (!pages.length)
+                        return [2 /*return*/];
+                    b = $('pdf');
+                    b.disabled = true;
+                    _d.label = 1;
+                case 1:
+                    _d.trys.push([1, 4, , 5]);
+                    _b = (_a = dl).save;
+                    _c = { filename: 'ギター譜面.pdf' };
+                    return [4 /*yield*/, makePdf()];
+                case 2: return [4 /*yield*/, _b.apply(_a, [(_c.data = _d.sent(), _c)])];
+                case 3:
+                    _d.sent();
+                    return [3 /*break*/, 5];
+                case 4:
+                    e_5 = _d.sent();
+                    say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。');
+                    return [3 /*break*/, 5];
+                case 5:
+                    b.disabled = false;
+                    return [2 /*return*/];
+            }
+        });
+    }); };
+    // change が届かない場合に備えて、選ばれた写真を見張る
+    var busy = false;
+    var take = function () { return __awaiter(_this, void 0, void 0, function () { var i, e_6; return __generator(this, function (_a) {
+        switch (_a.label) {
+            case 0:
+                i = $('file');
+                if (busy || !i.files || !i.files.length)
+                    return [2 /*return*/];
+                busy = true;
+                _a.label = 1;
+            case 1:
+                _a.trys.push([1, 3, 4, 5]);
+                return [4 /*yield*/, add(i.files)];
+            case 2:
+                _a.sent();
+                return [3 /*break*/, 5];
+            case 3:
+                e_6 = _a.sent();
+                oops(e_6);
+                return [3 /*break*/, 5];
+            case 4:
+                i.value = '';
+                busy = false;
+                return [7 /*endfinally*/];
+            case 5: return [2 /*return*/];
+        }
+    }); }); };
+    $('file').addEventListener('change', take);
+    $('file').addEventListener('input', take);
+    setInterval(take, 1000);
+    $('rev').onclick = function () { rows.reverse(); draw(); };
+    $('clr').onclick = function () { rows = []; say(''); draw(); };
+    var _loop_1 = function (i) {
+        try {
+            var v = localStorage.getItem('fumen-' + i);
+            if (v)
+                $(i).value = v;
+        }
+        catch (e) { }
+        $(i).onchange = function () { try {
+            localStorage.setItem('fumen-' + i, $(i).value);
+        }
+        catch (e) { } if (rows.length)
+            render(); };
+    };
+    try {
+        for (var _b = __values(['num', 'dir']), _c = _b.next(); !_c.done; _c = _b.next()) {
+            var i = _c.value;
+            _loop_1(i);
+        }
+    }
+    catch (e_1_1) { e_1 = { error: e_1_1 }; }
+    finally {
+        try {
+            if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
+        }
+        finally { if (e_1) throw e_1.error; }
+    }
+    addEventListener('dragover', function (e) { return e.preventDefault(); });
+    addEventListener('drop', function (e) { e.preventDefault(); add(e.dataTransfer.files); });
+    dl = { save: function (_a) {
+            return __awaiter(this, arguments, void 0, function (_b) {
+                var f, e_7, a;
+                var filename = _b.filename, data = _b.data;
+                return __generator(this, function (_c) {
+                    switch (_c.label) {
+                        case 0:
+                            f = new File([data], filename, { type: 'application/pdf' });
+                            if (!(navigator.maxTouchPoints > 1 && navigator.canShare && navigator.canShare({ files: [f] }))) return [3 /*break*/, 4];
+                            _c.label = 1;
+                        case 1:
+                            _c.trys.push([1, 3, , 4]);
+                            return [4 /*yield*/, navigator.share({ files: [f] })];
+                        case 2:
+                            _c.sent();
+                            return [2 /*return*/];
+                        case 3:
+                            e_7 = _c.sent();
+                            if (e_7.name === 'AbortError')
+                                return [2 /*return*/];
+                            return [3 /*break*/, 4];
+                        case 4:
+                            a = document.createElement('a');
+                            a.href = URL.createObjectURL(f);
+                            a.download = filename;
+                            document.body.append(a);
+                            a.click();
+                            a.remove();
+                            setTimeout(function () { return URL.revokeObjectURL(a.href); }, 60000);
+                            return [2 /*return*/];
+                    }
+                });
+            });
+        } };
+    $('pdf').hidden = false;
+    if (/Line\//.test(navigator.userAgent))
+        $('line').hidden = false;
+    $('tip').textContent = 'iPad・iPhoneでは「PDFを保存」のあと「“ファイル”に保存」を選びます。ページ画像の長押しで、画像としても保存できます。';
+})();
 </script></body></html>
