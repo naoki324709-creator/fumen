@@ -30,7 +30,7 @@ button:disabled{opacity:.35;cursor:default}
 <p>演奏動画のスクショから譜面だけを切り抜き、A4に並べます。</p>
 <label class="pick main">スクショを選ぶ<input type="file" id="file" accept="image/*" multiple></label>
 <p id="msg" role="status" style="margin:12px 0 0;font-weight:700;overflow-wrap:anywhere" hidden></p>
-<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。<br>写真を選んだら、右上の「追加」や「完了」（チェック）を押してください。　v3</p>
+<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。<br>写真を選んだら、右上の「追加」や「完了」（チェック）を押してください。　v5</p>
 <p id="line" style="margin:12px 0 0" hidden><a class="pick" style="color:inherit" href="?openExternalBrowser=1">Safariで開く</a><br><span style="font-size:14px">LINEの中ではPDFの保存がうまくいかないことがあります。</span></p>
 </div>
 <svg id="art" viewBox="0 0 420 230" role="img" aria-label="動画のスクショから譜面だけがA4用紙に並ぶ図"></svg>
@@ -53,6 +53,8 @@ button:disabled{opacity:.35;cursor:default}
 #out{background:#f8ead2;background:light-dark(#f8ead2,#241a12)}
 </style>
 <section class="band" id="out" hidden><div class="in"><h2>できあがり</h2>
+<label for="ttl">曲名（なくてもOK）</label>
+<input id="ttl" type="text" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="1ページ目の上に入ります" style="display:block;width:100%;max-width:480px;min-height:44px;margin:4px 0 14px;padding:8px 12px;font:inherit;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)">
 <div class="bar"><label>1ページの段数 <select id="num"><option>1<option>2<option>3<option>4<option selected>5<option>6<option>7<option>8</select></label>
 <label>向き <select id="dir"><option value="p">縦<option value="l">横</select></label>
 <button class="main" id="pdf" hidden>PDFを保存</button></div>
@@ -172,11 +174,11 @@ var __values = (this && this.__values) || function(o) {
         $('art').innerHTML = s;
     }
     var rows = [], n = 0, job = 0, pages = [], dl = null;
-    var lut = new Uint8ClampedArray(256).map(function (_, v) { return (v - 20) / 218 * 255; });
     var say = function (t) { $('msg').textContent = t; $('msg').hidden = !t; };
     var mk = function (w, h) { var c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
     // 譜面の位置を探す: 下の黒帯の上から、白い行が続く範囲を上へたどる
     function detect(c) {
+        var e_2, _a;
         var w = c.width, h = c.height, d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
         var lum = function (x, y) { var i = (y * w + x) * 4; return d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11; };
         var dark = function (x) { for (var y = 0; y < h; y += 4)
@@ -187,35 +189,72 @@ var __values = (this && this.__values) || function(o) {
             L++;
         while (R > w * 2 / 3 && dark(R))
             R--;
-        var white = new Float32Array(h);
-        for (var y = 0; y < h; y++) {
-            var k = 0, t = 0;
-            for (var x = L; x <= R; x += 2) {
+        // 紙の色の候補: 明るい画素でよく出てくる色
+        var his = {};
+        for (var y = 0; y < h; y += 5)
+            for (var x = L; x <= R; x += 5) {
                 var i = (y * w + x) * 4;
-                t++;
-                if (Math.min(d[i], d[i + 1], d[i + 2]) > 232)
-                    k++;
+                if (lum(x, y) > 165) {
+                    var k = (d[i] >> 4) * 256 + (d[i + 1] >> 4) * 16 + (d[i + 2] >> 4), q = his[k] || (his[k] = [0, 0, 0, 0]);
+                    q[0]++;
+                    q[1] += d[i];
+                    q[2] += d[i + 1];
+                    q[3] += d[i + 2];
+                }
             }
-            white[y] = k / t;
-        }
+        var cand = Object.keys(his).map(function (k) { return his[k]; }).sort(function (p, q) { return q[0] - p[0]; }).slice(0, 6).map(function (q) { return [q[1] / q[0], q[2] / q[0], q[3] / q[0]]; });
         var gap = Math.max(8, h * .009);
-        var best = null, s = -1, last = -1;
-        for (var y = 0; y <= h; y++) {
-            if (y < h && white[y] > .6) {
-                if (s < 0)
-                    s = y;
-                last = y;
-            }
-            else if (s >= 0 && (y === h || y - last > gap)) {
-                if (!best || last - s >= best[1] - best[0] || last > h * .5 && best[1] < h * .5)
-                    best = [s, last];
-                s = -1;
+        var best = null;
+        try {
+            for (var cand_1 = __values(cand), cand_1_1 = cand_1.next(); !cand_1_1.done; cand_1_1 = cand_1.next()) {
+                var c0 = cand_1_1.value;
+                var bl = c0[0] * .3 + c0[1] * .59 + c0[2] * .11, on = new Uint8Array(h);
+                for (var y = 0; y < h; y++) {
+                    var near = 0, lit = 0, t = 0;
+                    for (var x = L; x <= R; x += 3) {
+                        var i = (y * w + x) * 4;
+                        t++;
+                        if (lum(x, y) > bl * .8)
+                            lit++;
+                        if (Math.abs(d[i] - c0[0]) + Math.abs(d[i + 1] - c0[1]) + Math.abs(d[i + 2] - c0[2]) < 36)
+                            near++;
+                    }
+                    on[y] = lit > t * .6 && near > t * .3 ? 1 : 0;
+                }
+                // 紙の行が続く範囲。細い途切れ（五線やTABの線）は数えて手がかりにする
+                var s0 = -1, last = -1, lines = 0;
+                for (var y = 0; y <= h; y++) {
+                    if (y < h && on[y]) {
+                        if (s0 < 0) {
+                            s0 = y;
+                            lines = 0;
+                        }
+                        else if (y - last > 1)
+                            lines++;
+                        last = y;
+                    }
+                    else if (s0 >= 0 && (y === h || y - last > gap)) {
+                        var H = last - s0;
+                        if (H > h * .08) {
+                            var sc = Math.min(lines, 8) * h + H + (last > h * .5 ? h / 4 : 0);
+                            if (!best || sc > best.sc)
+                                best = { sc: sc, a: s0, b: last, lines: lines, c: c0 };
+                        }
+                        s0 = -1;
+                    }
+                }
             }
         }
-        var ok = best && best[1] - best[0] > h * .08;
-        if (!ok)
-            return { t: .6, b: .9, L: L / w, R: (R + 1) / w, ok: false };
-        return { t: (best[0] + h * .004) / h, b: (best[1] - h * .001) / h, L: L / w, R: (R + 1) / w, ok: true };
+        catch (e_2_1) { e_2 = { error: e_2_1 }; }
+        finally {
+            try {
+                if (cand_1_1 && !cand_1_1.done && (_a = cand_1.return)) _a.call(cand_1);
+            }
+            finally { if (e_2) throw e_2.error; }
+        }
+        if (!best || best.lines < 3 && best.b - best.a < h * .12)
+            return { t: .6, b: .9, L: L / w, R: (R + 1) / w, ok: false, bg: 250 };
+        return { t: (best.a + h * .004) / h, b: (best.b - h * .001) / h, L: L / w, R: (R + 1) / w, ok: true, bg: Math.max.apply(Math, __spreadArray([], __read(best.c), false)) };
     }
     // 余白を詰める
     function trim(r) {
@@ -250,16 +289,19 @@ var __values = (this && this.__values) || function(o) {
         g.fillStyle = '#fff';
         g.fillRect(0, 0, c.width, c.height);
         g.drawImage(r.c, sx, b.y, sw, b.h, 0, 0, c.width, c.height);
-        var im = g.getImageData(0, 0, c.width, c.height), d = im.data;
-        for (var i = 0; i < d.length; i += 4)
-            d[i] = d[i + 1] = d[i + 2] = lut[Math.round(d[i] * .3 + d[i + 1] * .59 + d[i + 2] * .11)];
+        var im = g.getImageData(0, 0, c.width, c.height), d = im.data, wp = r.bg * .9;
+        // 薄い色（紙の色や再生中の目印）は白に、濃い色は明るさどおりの灰色にする
+        for (var i = 0; i < d.length; i += 4) {
+            var R = d[i], G = d[i + 1], B = d[i + 2], t = Math.max(0, Math.min(1, (Math.min(R, G, B) - 110) / 50)), v = (R * .3 + G * .59 + B * .11) * (1 - t) + Math.max(R, G, B) * t;
+            d[i] = d[i + 1] = d[i + 2] = (v - 20) / (wp - 20) * 255;
+        }
         g.putImageData(im, 0, 0);
         return c;
     }
     var span = function () { return [Math.max(0, Math.min.apply(Math, __spreadArray([], __read(rows.map(function (r) { return r.box.l; })), false)) - .004), Math.min(1, Math.max.apply(Math, __spreadArray([], __read(rows.map(function (r) { return r.box.r; })), false)) + .004)]; };
     function load(f) {
         return __awaiter(this, void 0, void 0, function () {
-            var url, im, open, e_2, _a, k, c, r;
+            var url, im, open, e_3, _a, k, c, r;
             return __generator(this, function (_b) {
                 switch (_b.label) {
                     case 0:
@@ -276,7 +318,7 @@ var __values = (this && this.__values) || function(o) {
                         im = _b.sent();
                         return [3 /*break*/, 7];
                     case 4:
-                        e_2 = _b.sent();
+                        e_3 = _b.sent();
                         _a = open;
                         return [4 /*yield*/, new Promise(function (ok, no) { var q = new FileReader(); q.onload = function () { return ok(q.result); }; q.onerror = function () { return no(q.error); }; q.readAsDataURL(f); })];
                     case 5: return [4 /*yield*/, _a.apply(void 0, [_b.sent()])];
@@ -301,7 +343,7 @@ var __values = (this && this.__values) || function(o) {
     }
     function add(list) {
         return __awaiter(this, void 0, void 0, function () {
-            var fs, num, bad, why, i, _a, _b, e_3;
+            var fs, num, bad, why, i, _a, _b, e_4;
             return __generator(this, function (_c) {
                 switch (_c.label) {
                     case 0:
@@ -331,9 +373,9 @@ var __values = (this && this.__values) || function(o) {
                         _b.apply(_a, [_c.sent()]);
                         return [3 /*break*/, 6];
                     case 5:
-                        e_3 = _c.sent();
+                        e_4 = _c.sent();
                         bad++;
-                        why = e_3 && (e_3.message || e_3.name) || '';
+                        why = e_4 && (e_4.message || e_4.name) || '';
                         return [3 /*break*/, 6];
                     case 6:
                         i++;
@@ -381,7 +423,7 @@ var __values = (this && this.__values) || function(o) {
         render();
     }
     function fixer(o) {
-        var e_4, _a;
+        var e_5, _a;
         var d = document.createElement('div');
         d.className = 'fix';
         var pic = document.createElement('div');
@@ -412,18 +454,24 @@ var __values = (this && this.__values) || function(o) {
                 _loop_2(k, t);
             }
         }
-        catch (e_4_1) { e_4 = { error: e_4_1 }; }
+        catch (e_5_1) { e_5 = { error: e_5_1 }; }
         finally {
             try {
                 if (_c && !_c.done && (_a = _b.return)) _a.call(_b);
             }
-            finally { if (e_4) throw e_4.error; }
+            finally { if (e_5) throw e_5.error; }
+        }
+        if (rows.length > 1) {
+            var e = document.createElement('button');
+            e.textContent = 'この位置を全部の段に使う';
+            e.onclick = function () { rows.forEach(function (q) { q.t = o.t; q.b = o.b; q.ok = true; q.open = false; trim(q); }); draw(); };
+            d.append(e);
         }
         return d;
     }
     function render() {
         return __awaiter(this, void 0, void 0, function () {
-            var me, land, per, mm, P, W, H, m, _a, l, r, fw, uh, gap, tall, width, slot, next, _loop_3, p, state_1;
+            var me, land, per, mm, P, W, H, m, _a, l, r, fw, name, th, uh, gap, tall, width, slot, next, _loop_3, p, state_1;
             var _b;
             return __generator(this, function (_c) {
                 switch (_c.label) {
@@ -435,17 +483,32 @@ var __values = (this && this.__values) || function(o) {
                         if (me !== job)
                             return [2 /*return*/];
                         land = $('dir').value === 'l', per = +$('num').value, mm = 300 / 25.4, P = land ? [297, 210] : [210, 297], W = Math.round(P[0] * mm), H = Math.round(P[1] * mm), m = 8 * mm;
-                        _a = __read(span(), 2), l = _a[0], r = _a[1], fw = W - 2 * m, uh = H - 2 * m, gap = 2 * mm, tall = Math.max.apply(Math, __spreadArray([], __read(rows.map(function (o) { return o.box.h / (o.box.w * (r - l)); })), false));
+                        _a = __read(span(), 2), l = _a[0], r = _a[1], fw = W - 2 * m, name = $('ttl').value.trim(), th = name ? 13 * mm : 0, uh = H - 2 * m - th, gap = 2 * mm, tall = Math.max.apply(Math, __spreadArray([], __read(rows.map(function (o) { return o.box.h / (o.box.w * (r - l)); })), false));
                         width = Math.min(fw, (uh / per - gap) / tall), slot = Math.min(uh / per, width * tall * 1.5), next = [];
                         _loop_3 = function (p) {
-                            var c, g, png, jpg;
+                            var c, g, top_1, z_1, ft, tw, png, jpg;
                             return __generator(this, function (_d) {
                                 switch (_d.label) {
                                     case 0:
                                         c = mk(W, H), g = c.getContext('2d');
                                         g.fillStyle = '#fff';
                                         g.fillRect(0, 0, W, H);
-                                        rows.slice(p, p + per).forEach(function (o, i) { var s = strip(o, l, r, width); g.drawImage(s, Math.round((W - width) / 2), Math.round(m + i * slot)); s.width = 0; });
+                                        top_1 = m + (p === 0 ? th : 0);
+                                        if (name && p === 0) {
+                                            z_1 = 7 * mm;
+                                            ft = function () { g.font = 'bold ' + z_1 + 'px "Hiragino Sans","Hiragino Kaku Gothic ProN","Noto Sans JP","Yu Gothic",sans-serif'; };
+                                            ft();
+                                            tw = g.measureText(name).width;
+                                            if (tw > fw) {
+                                                z_1 *= fw / tw;
+                                                ft();
+                                            }
+                                            g.fillStyle = '#111';
+                                            g.textAlign = 'center';
+                                            g.textBaseline = 'middle';
+                                            g.fillText(name, W / 2, m + 4 * mm);
+                                        }
+                                        rows.slice(p, p + per).forEach(function (o, i) { var s = strip(o, l, r, width); g.drawImage(s, Math.round((W - width) / 2), Math.round(top_1 + i * slot)); s.width = 0; });
                                         return [4 /*yield*/, new Promise(function (f) { return c.toBlob(f, 'image/png'); })];
                                     case 1:
                                         png = _d.sent();
@@ -526,7 +589,7 @@ var __values = (this && this.__values) || function(o) {
     }
     self.__pdf = makePdf;
     $('pdf').onclick = function () { return __awaiter(_this, void 0, void 0, function () {
-        var b, _a, _b, e_5;
+        var b, _a, _b, e_6;
         var _c;
         return __generator(this, function (_d) {
             switch (_d.label) {
@@ -537,19 +600,27 @@ var __values = (this && this.__values) || function(o) {
                     b.disabled = true;
                     _d.label = 1;
                 case 1:
-                    _d.trys.push([1, 4, , 5]);
-                    _b = (_a = dl).save;
-                    _c = { filename: 'ギター譜面.pdf' };
-                    return [4 /*yield*/, makePdf()];
-                case 2: return [4 /*yield*/, _b.apply(_a, [(_c.data = _d.sent(), _c)])];
-                case 3:
+                    _d.trys.push([1, 6, , 7]);
+                    if (!tm) return [3 /*break*/, 3];
+                    clearTimeout(tm);
+                    tm = 0;
+                    return [4 /*yield*/, render()];
+                case 2:
                     _d.sent();
-                    return [3 /*break*/, 5];
-                case 4:
-                    e_5 = _d.sent();
-                    say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。');
-                    return [3 /*break*/, 5];
+                    _d.label = 3;
+                case 3:
+                    _b = (_a = dl).save;
+                    _c = { filename: ($('ttl').value.trim().replace(/[\\/:*?"<>|#%\x00-\x1f]/g, ' ').replace(/^\.+/, '').trim() || 'ギター譜面') + '.pdf' };
+                    return [4 /*yield*/, makePdf()];
+                case 4: return [4 /*yield*/, _b.apply(_a, [(_c.data = _d.sent(), _c)])];
                 case 5:
+                    _d.sent();
+                    return [3 /*break*/, 7];
+                case 6:
+                    e_6 = _d.sent();
+                    say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。');
+                    return [3 /*break*/, 7];
+                case 7:
                     b.disabled = false;
                     return [2 /*return*/];
             }
@@ -557,7 +628,7 @@ var __values = (this && this.__values) || function(o) {
     }); };
     // change が届かない場合に備えて、選ばれた写真を見張る
     var busy = false;
-    var take = function () { return __awaiter(_this, void 0, void 0, function () { var i, e_6; return __generator(this, function (_a) {
+    var take = function () { return __awaiter(_this, void 0, void 0, function () { var i, e_7; return __generator(this, function (_a) {
         switch (_a.label) {
             case 0:
                 i = $('file');
@@ -572,8 +643,8 @@ var __values = (this && this.__values) || function(o) {
                 _a.sent();
                 return [3 /*break*/, 5];
             case 3:
-                e_6 = _a.sent();
-                oops(e_6);
+                e_7 = _a.sent();
+                oops(e_7);
                 return [3 /*break*/, 5];
             case 4:
                 i.value = '';
@@ -587,6 +658,9 @@ var __values = (this && this.__values) || function(o) {
     setInterval(take, 1000);
     $('rev').onclick = function () { rows.reverse(); draw(); };
     $('clr').onclick = function () { rows = []; say(''); draw(); };
+    var tm = 0;
+    $('ttl').addEventListener('input', function () { clearTimeout(tm); tm = setTimeout(function () { tm = 0; if (rows.length)
+        render(); }, 400); });
     var _loop_1 = function (i) {
         try {
             var v = localStorage.getItem('fumen-' + i);
@@ -617,7 +691,7 @@ var __values = (this && this.__values) || function(o) {
     addEventListener('drop', function (e) { e.preventDefault(); add(e.dataTransfer.files); });
     dl = { save: function (_a) {
             return __awaiter(this, arguments, void 0, function (_b) {
-                var f, e_7, a;
+                var f, e_8, a;
                 var filename = _b.filename, data = _b.data;
                 return __generator(this, function (_c) {
                     switch (_c.label) {
@@ -632,8 +706,8 @@ var __values = (this && this.__values) || function(o) {
                             _c.sent();
                             return [2 /*return*/];
                         case 3:
-                            e_7 = _c.sent();
-                            if (e_7.name === 'AbortError')
+                            e_8 = _c.sent();
+                            if (e_8.name === 'AbortError')
                                 return [2 /*return*/];
                             return [3 /*break*/, 4];
                         case 4:
