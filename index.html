@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8">
+<title>譜面まとめ</title>
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-title" content="譜面まとめ">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#17110c);--ink:light-dark(#22160d,#f6ead9);--sub:light-dark(#6b5645,#c4ae98);--band:light-dark(#eda93f,#6b3f12);--line:light-dark(#dccdbd,#4a392b);--act:light-dark(#98280f,#ff9a78);--on:light-dark(#fff,#22100a)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip}
+.band{padding:clamp(24px,4vw,48px) max(5vw,16px)}.in{max-width:1100px;margin:auto}
+h1{font-size:clamp(32px,6vw,46px);line-height:1.1;margin:0 0 10px}h2{font-size:22px;margin:0 0 12px}p{margin:0 0 12px}
+button,.pick,select{font:inherit;min-height:44px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);padding:8px 14px;cursor:pointer}
+.main{background:var(--act);color:var(--on);border-color:var(--act);font-weight:700}
+button:disabled{opacity:.35;cursor:default}
+:focus-visible,.pick:focus-within{outline:3px solid var(--act);outline-offset:2px}
+.small{font-size:14px;color:var(--sub)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body>
+<style>
+.top{background:var(--band)}.top .in{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;align-items:center}
+.top svg{width:100%;height:auto;display:block}.pick{display:inline-flex;align-items:center;position:relative;padding:12px 22px;font-size:17px}
+.pick input{position:absolute;inset:0;opacity:0;width:100%;cursor:pointer}
+@media(max-width:600px){.top .in{grid-template-columns:minmax(0,1fr)}.top svg{max-width:320px}}
+</style>
+<header class="band top" id="drop"><div class="in"><div>
+<h1>譜面まとめ</h1>
+<p>演奏動画のスクショから譜面だけを切り抜き、A4に並べます。</p>
+<label class="pick main">スクショを選ぶ<input type="file" id="file" accept="image/*" multiple></label>
+<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。</p>
+</div>
+<svg id="art" viewBox="0 0 420 230" role="img" aria-label="動画のスクショから譜面だけがA4用紙に並ぶ図"></svg>
+</div></header>
+<p id="msg" class="band small" role="status" style="padding-block:14px 0" hidden></p>
+<style>
+#rows{list-style:none;margin:0;padding:0}#rows li{border-top:1px solid var(--line);padding:12px 0}
+.crop{width:100%;height:auto;display:block;background:#fff;border-radius:4px}
+.bar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}.bar span{flex:1 1 120px;overflow-wrap:anywhere}.bar button{min-width:44px}
+.fix{position:relative;margin-top:10px;max-width:560px}.fix canvas{width:100%;display:block}.fix i{position:absolute;left:0;right:0;background:#000a;pointer-events:none}
+.fix label{display:block;margin-top:8px}.fix input{width:100%;height:44px;accent-color:var(--act)}.pic{position:relative}
+.warn{color:var(--act);font-weight:700}
+</style>
+<section class="band" id="edit" hidden><div class="in">
+<div class="bar" style="margin:0 0 14px"><h2 style="margin:0;flex:1">切り抜きと順番</h2><button id="rev">逆順にする</button><button id="clr">全部消す</button></div>
+<ol id="rows"></ol></div></section>
+<style>
+#pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:20px;margin-top:18px}
+#pages img{width:100%;height:auto;display:block;background:#fff;box-shadow:0 2px 12px #0004}
+#pages figure{margin:0}#pages figcaption{font-size:14px;margin-top:6px}
+#out{background:light-dark(#f8ead2,#241a12)}
+</style>
+<section class="band" id="out" hidden><div class="in"><h2>できあがり</h2>
+<div class="bar"><label>1ページの段数 <select id="num"><option>1<option>2<option>3<option>4<option selected>5<option>6<option>7<option>8</select></label>
+<label>向き <select id="dir"><option value="p">縦<option value="l">横</select></label>
+<button class="main" id="pdf" hidden>PDFを保存</button></div>
+<p class="small" id="tip" style="margin-top:12px">ページ画像を長押し（PCは右クリック）すると、画像として保存できます。</p>
+<div id="pages"></div></div></section>
+<script>
+{
+const $=i=>document.getElementById(i);
+// 見出しの図
+{let s='<rect x="6" y="14" width="190" height="130" rx="6" fill="#111"/><rect x="6" y="28" width="190" height="60" fill="#dcc9a6"/><path d="M6 52q40-26 80 0v36H6z" fill="#b9691c"/><circle cx="64" cy="70" r="12" fill="#20130a"/><path d="M60 62l136-14v12L60 74z" fill="#3a2010"/><rect x="6" y="88" width="190" height="42" fill="#fff"/>';
+const st=(x,y,w)=>{let r='';for(let k=0;k<6;k++)r+=`<path d="M${x} ${y+k*5}h${w}" stroke="#22160d" stroke-width=".8"/>`;for(let k=0;k<9;k++)r+=`<circle cx="${x+10+k*(w-18)/8}" cy="${y+[25,15,10,5,10,20,5,0,10][k]}" r="2.6" fill="#98280f"/>`;return r};
+s+=st(16,96,170)+'<path d="M210 110h26m-9-9l9 9-9 9" fill="none" stroke="#22160d" stroke-width="5"/><path d="M256 12h152v212H256z" fill="#0003"/><path d="M250 6h152v212H250z" fill="#fff"/>';
+for(let k=0;k<5;k++)s+=st(262,18+k*40,128);$('art').innerHTML=s}
+
+let rows=[],n=0,job=0,pages=[],dl=null;
+const lut=new Uint8ClampedArray(256).map((_,v)=>(v-20)/218*255);
+const say=t=>{$('msg').textContent=t;$('msg').hidden=!t};
+const mk=(w,h)=>{const c=document.createElement('canvas');c.width=w;c.height=h;return c};
+
+// 譜面の位置を探す: 下の黒帯の上から、白い行が続く範囲を上へたどる
+function detect(c){
+  const w=c.width,h=c.height,d=c.getContext('2d',{willReadFrequently:true}).getImageData(0,0,w,h).data;
+  const lum=(x,y)=>{const i=(y*w+x)*4;return d[i]*.3+d[i+1]*.59+d[i+2]*.11};
+  const dark=x=>{for(let y=0;y<h;y+=4)if(lum(x,y)>45)return false;return true};
+  let L=0,R=w-1;while(L<w/3&&dark(L))L++;while(R>w*2/3&&dark(R))R--;
+  const white=new Float32Array(h);
+  for(let y=0;y<h;y++){let k=0,t=0;for(let x=L;x<=R;x+=2){const i=(y*w+x)*4;t++;if(Math.min(d[i],d[i+1],d[i+2])>232)k++}white[y]=k/t}
+  const gap=Math.max(8,h*.009);let best=null,s=-1,last=-1;
+  for(let y=0;y<=h;y++){
+    if(y<h&&white[y]>.6){if(s<0)s=y;last=y}
+    else if(s>=0&&(y===h||y-last>gap)){if(!best||last-s>=best[1]-best[0]||last>h*.5&&best[1]<h*.5)best=[s,last];s=-1}
+  }
+  const ok=best&&best[1]-best[0]>h*.08;
+  if(!ok)return{t:.6,b:.9,L:L/w,R:(R+1)/w,ok:false};
+  return{t:(best[0]+h*.004)/h,b:(best[1]-h*.001)/h,L:L/w,R:(R+1)/w,ok:true};
+}
+// 余白を詰める
+function trim(r){
+  const c=r.c,w=c.width,h=c.height,x0=Math.round(r.L*w),W=Math.round((r.R-r.L)*w),y0=Math.round(r.t*h),H=Math.max(4,Math.round((r.b-r.t)*h));
+  const g=c.getContext('2d',{willReadFrequently:true}).getImageData(x0,y0,W,H),d=g.data,m=Math.round(W*.01);
+  const col=new Uint16Array(W),row=new Uint16Array(H);
+  for(let y=0;y<H;y++)for(let x=m;x<W-m;x++){const i=(y*W+x)*4;if(d[i]*.3+d[i+1]*.59+d[i+2]*.11<140){col[x]++;row[y]++}}
+  let l=col.findIndex(v=>v>1),a=row.findIndex(v=>v>1),e=W-1,b=H-1;
+  if(l<0||a<0){l=0;a=0}else{while(col[e]<2)e--;while(row[b]<2)b--}
+  r.box={x:x0,y:Math.max(y0,y0+a-4),w:W,h:Math.min(H,b+5)-Math.max(0,a-4),l:l/W,r:(e+1)/W};
+}
+// 選んだ譜面を同じ縮尺で白く整えて描く
+function strip(r,l,rr,width){
+  const b=r.box,sx=b.x+l*b.w,sw=(rr-l)*b.w,k=width/sw,c=mk(Math.round(width),Math.max(1,Math.round(b.h*k))),g=c.getContext('2d',{willReadFrequently:true});
+  g.imageSmoothingQuality='high';g.fillStyle='#fff';g.fillRect(0,0,c.width,c.height);g.drawImage(r.c,sx,b.y,sw,b.h,0,0,c.width,c.height);
+  const im=g.getImageData(0,0,c.width,c.height),d=im.data;
+  for(let i=0;i<d.length;i+=4)d[i]=d[i+1]=d[i+2]=lut[Math.round(d[i]*.3+d[i+1]*.59+d[i+2]*.11)];
+  g.putImageData(im,0,0);return c;
+}
+const span=()=>[Math.max(0,Math.min(...rows.map(r=>r.box.l))-.004),Math.min(1,Math.max(...rows.map(r=>r.box.r))+.004)];
+
+async function load(f){
+  const url=URL.createObjectURL(f),im=new Image();
+  try{im.src=url;await im.decode();const k=Math.min(1,2800/Math.max(im.naturalWidth,im.naturalHeight));
+    const c=mk(Math.round(im.naturalWidth*k),Math.round(im.naturalHeight*k));c.getContext('2d',{willReadFrequently:true}).drawImage(im,0,0,c.width,c.height);
+    const r={id:++n,name:f.name,c,...detect(c)};r.open=!r.ok;trim(r);return r}
+  finally{URL.revokeObjectURL(url)}
+}
+async function add(list){
+  const fs=[...list].filter(f=>f.type.startsWith('image/')||/\.(png|jpe?g|heic|webp)$/i.test(f.name));if(!fs.length)return;
+  const num=new Set(fs.map(f=>f.name)).size===fs.length&&fs.every(f=>/\d/.test(f.name));
+  fs.sort((a,b)=>num?a.name.localeCompare(b.name,'ja',{numeric:true}):a.lastModified-b.lastModified);
+  let bad=0;
+  for(let i=0;i<fs.length;i++){say(`読み込み中 ${i+1} / ${fs.length}`);await new Promise(r=>setTimeout(r));try{rows.push(await load(fs[i]))}catch(e){bad++}}
+  say(bad?`${bad}枚は読み込めませんでした。`:'');draw();
+}
+function draw(){
+  $('edit').hidden=$('out').hidden=!rows.length;$('rows').replaceChildren();
+  if(!rows.length){job++;pages.forEach(p=>URL.revokeObjectURL(p.url));pages=[];$('pages').replaceChildren();return}
+  const [l,r]=span();
+  rows.forEach((o,i)=>{
+    const li=document.createElement('li'),c=strip(o,l,r,1000);c.className='crop';li.append(c);
+    const bar=document.createElement('div');bar.className='bar';
+    const s=document.createElement('span');s.className=o.ok?'small':'warn';s.textContent=`${i+1}段目　${o.ok?o.name:'譜面を自動で見つけられませんでした。位置を直してください'}`;bar.append(s);
+    const b=(t,a,f,off)=>{const e=document.createElement('button');e.textContent=t;e.setAttribute('aria-label',`${i+1}段目を${a}`);e.disabled=!!off;e.onclick=f;bar.append(e)};
+    const mv=d=>()=>{rows.splice(i+d,0,rows.splice(i,1)[0]);draw()};
+    b('↑','上へ',mv(-1),i===0);b('↓','下へ',mv(1),i===rows.length-1);
+    b(o.open?'閉じる':'位置を直す',o.open?'閉じる':'直す',()=>{o.open=!o.open;draw()});b('削除','削除',()=>{rows.splice(i,1);draw()});
+    li.append(bar);if(o.open)li.append(fixer(o));$('rows').append(li);
+  });
+  render();
+}
+function fixer(o){
+  const d=document.createElement('div');d.className='fix';const pic=document.createElement('div');pic.className='pic';
+  const c=mk(560,Math.round(560*o.c.height/o.c.width));c.getContext('2d').drawImage(o.c,0,0,c.width,c.height);
+  const A=document.createElement('i'),B=document.createElement('i');pic.append(c,A,B);d.append(pic);
+  const show=()=>{A.style.top=0;A.style.height=o.t*100+'%';B.style.bottom=0;B.style.height=(1-o.b)*100+'%'};show();
+  for(const [k,t] of [['t','上の端'],['b','下の端']]){
+    const L=document.createElement('label'),e=document.createElement('input');L.textContent=t;e.type='range';e.min=0;e.max=1000;e.id=k+o.id;e.value=o[k]*1000;
+    e.oninput=()=>{const v=e.value/1000;o[k]=k==='t'?Math.min(v,o.b-.03):Math.max(v,o.t+.03);show()};
+    e.onchange=()=>{o.ok=true;trim(o);draw()};L.append(e);d.append(L);
+  }
+  return d;
+}
+async function render(){
+  const me=++job;await new Promise(r=>setTimeout(r,30));if(me!==job)return;
+  const land=$('dir').value==='l',per=+$('num').value,mm=300/25.4,P=land?[297,210]:[210,297],W=Math.round(P[0]*mm),H=Math.round(P[1]*mm),m=8*mm;
+  const [l,r]=span(),fw=W-2*m,uh=H-2*m,gap=2*mm,tall=Math.max(...rows.map(o=>o.box.h/(o.box.w*(r-l))));
+  const width=Math.min(fw,(uh/per-gap)/tall),slot=Math.min(uh/per,width*tall*1.5),next=[];
+  for(let p=0;p<rows.length;p+=per){
+    const c=mk(W,H),g=c.getContext('2d');g.fillStyle='#fff';g.fillRect(0,0,W,H);
+    rows.slice(p,p+per).forEach((o,i)=>{const s=strip(o,l,r,width);g.drawImage(s,Math.round((W-width)/2),Math.round(m+i*slot));s.width=0});
+    const png=await new Promise(f=>c.toBlob(f,'image/png')),jpg=await new Promise(f=>c.toBlob(f,'image/jpeg',.92));c.width=0;
+    if(me!==job){next.forEach(q=>URL.revokeObjectURL(q.url));return}
+    next.push({url:URL.createObjectURL(png),jpg,W,H,P});
+  }
+  pages.forEach(p=>URL.revokeObjectURL(p.url));pages=next;
+  $('pages').replaceChildren(...pages.map((p,i)=>{const f=document.createElement('figure'),im=new Image(),t=document.createElement('figcaption');im.src=p.url;im.alt=`${i+1}ページ目の譜面`;t.textContent=`${i+1} / ${pages.length}ページ`;f.append(im,t);return f}));
+}
+// JPEGのページをそのまま綴じたPDFを作る
+async function makePdf(){
+  const parts=[],off=[];let len=0;const put=x=>{const b=typeof x==='string'?new TextEncoder().encode(x):x;parts.push(b);len+=b.length},obj=(k,s)=>{off[k]=len;put(`${k} 0 obj\n${s}\nendobj\n`)};
+  put('%PDF-1.4\n');obj(1,'<</Type/Catalog/Pages 2 0 R>>');obj(2,`<</Type/Pages/Count ${pages.length}/Kids[${pages.map((_,i)=>3+i*3+' 0 R').join(' ')}]>>`);
+  for(let i=0;i<pages.length;i++){
+    const p=pages[i],k=3+i*3,w=(p.P[0]*72/25.4).toFixed(2),h=(p.P[1]*72/25.4).toFixed(2),s=`q ${w} 0 0 ${h} 0 0 cm /I Do Q`,j=new Uint8Array(await p.jpg.arrayBuffer());
+    obj(k,`<</Type/Page/Parent 2 0 R/MediaBox[0 0 ${w} ${h}]/Contents ${k+1} 0 R/Resources<</XObject<</I ${k+2} 0 R>>>>>>`);
+    obj(k+1,`<</Length ${s.length}>>\nstream\n${s}\nendstream`);
+    off[k+2]=len;put(`${k+2} 0 obj\n<</Type/XObject/Subtype/Image/Width ${p.W}/Height ${p.H}/ColorSpace/DeviceRGB/BitsPerComponent 8/Filter/DCTDecode/Length ${j.length}>>\nstream\n`);put(j);put('\nendstream\nendobj\n');
+  }
+  const x=len;put(`xref\n0 ${off.length}\n0000000000 65535 f \n${off.slice(1).map(o=>String(o).padStart(10,'0')+' 00000 n \n').join('')}trailer\n<</Size ${off.length}/Root 1 0 R>>\nstartxref\n${x}\n%%EOF`);
+  return new Blob(parts,{type:'application/pdf'});
+}
+self.__pdf=makePdf;
+$('pdf').onclick=async()=>{if(!pages.length)return;const b=$('pdf');b.disabled=true;try{await dl.save({filename:'ギター譜面.pdf',data:await makePdf()})}catch(e){say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。')}b.disabled=false};
+$('file').onchange=async e=>{const f=[...e.target.files];e.target.value='';await add(f)};
+$('rev').onclick=()=>{rows.reverse();draw()};$('clr').onclick=()=>{rows=[];say('');draw()};
+for(const i of ['num','dir']){try{const v=localStorage.getItem('fumen-'+i);if(v)$(i).value=v}catch(e){}
+  $(i).onchange=()=>{try{localStorage.setItem('fumen-'+i,$(i).value)}catch(e){}if(rows.length)render()}}
+addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e.preventDefault();add(e.dataTransfer.files)});
+dl={async save({filename,data}){
+  const f=new File([data],filename,{type:'application/pdf'});
+  // iPad・iPhoneは共有画面（「ファイルに保存」やプリント）、それ以外は普通のダウンロード
+  if(navigator.maxTouchPoints>1&&navigator.canShare?.({files:[f]})){
+    try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
+  }
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
+}};
+$('pdf').hidden=false;$('tip').textContent='iPad・iPhoneでは「PDFを保存」のあと「“ファイル”に保存」を選びます。ページ画像の長押しで、画像としても保存できます。';
+}
+</script></body></html>
