@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#fff,#17110c);--ink:light-dark(#22160d,#f6ead9);--sub:light-dark(#6b5645,#c4ae98);--band:light-dark(#eda93f,#6b3f12);--line:light-dark(#dccdbd,#4a392b);--act:light-dark(#98280f,#ff9a78);--on:light-dark(#fff,#22100a)}
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+@supports not (color:light-dark(#fff,#000)){:root{color-scheme:light;--bg:#fff;--ink:#22160d;--sub:#6b5645;--band:#eda93f;--line:#dccdbd;--act:#98280f;--on:#fff}}
 *{box-sizing:border-box;min-width:0}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 "Hiragino Sans","Noto Sans JP","Yu Gothic UI",sans-serif;overflow-x:clip}
@@ -29,11 +29,11 @@ button:disabled{opacity:.35;cursor:default}
 <h1>譜面まとめ</h1>
 <p>演奏動画のスクショから譜面だけを切り抜き、A4に並べます。</p>
 <label class="pick main">スクショを選ぶ<input type="file" id="file" accept="image/*" multiple></label>
-<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。</p>
+<p id="msg" role="status" style="margin:12px 0 0;font-weight:700;overflow-wrap:anywhere" hidden></p>
+<p style="margin-top:12px;font-size:14px">画像はこの端末の中だけで処理され、どこにも送信されません。画面の下側に白背景の譜面が出る動画に対応しています。<br>写真を選んだら、右上の「追加」や「完了」（チェック）を押してください。　v2</p>
 </div>
 <svg id="art" viewBox="0 0 420 230" role="img" aria-label="動画のスクショから譜面だけがA4用紙に並ぶ図"></svg>
 </div></header>
-<p id="msg" class="band small" role="status" style="padding-block:14px 0" hidden></p>
 <style>
 #rows{list-style:none;margin:0;padding:0}#rows li{border-top:1px solid var(--line);padding:12px 0}
 .crop{width:100%;height:auto;display:block;background:#fff;border-radius:4px}
@@ -49,7 +49,7 @@ button:disabled{opacity:.35;cursor:default}
 #pages{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:20px;margin-top:18px}
 #pages img{width:100%;height:auto;display:block;background:#fff;box-shadow:0 2px 12px #0004}
 #pages figure{margin:0}#pages figcaption{font-size:14px;margin-top:6px}
-#out{background:light-dark(#f8ead2,#241a12)}
+#out{background:#f8ead2;background:light-dark(#f8ead2,#241a12)}
 </style>
 <section class="band" id="out" hidden><div class="in"><h2>できあがり</h2>
 <div class="bar"><label>1ページの段数 <select id="num"><option>1<option>2<option>3<option>4<option selected>5<option>6<option>7<option>8</select></label>
@@ -60,6 +60,10 @@ button:disabled{opacity:.35;cursor:default}
 <script>
 {
 const $=i=>document.getElementById(i);
+if(!Element.prototype.replaceChildren)Element.prototype.replaceChildren=function(...a){this.textContent='';this.append(...a)};
+const ver=()=>{const m=navigator.userAgent.match(/Version\/[\d.]+/);return m?m[0]:navigator.userAgent.slice(-60)};
+const oops=e=>say('エラー：'+(e&&(e.message||e.name)||e)+'（'+ver()+'）');
+addEventListener('error',e=>oops(e.error||e.message));addEventListener('unhandledrejection',e=>oops(e.reason));
 // 見出しの図
 {let s='<rect x="6" y="14" width="190" height="130" rx="6" fill="#111"/><rect x="6" y="28" width="190" height="60" fill="#dcc9a6"/><path d="M6 52q40-26 80 0v36H6z" fill="#b9691c"/><circle cx="64" cy="70" r="12" fill="#20130a"/><path d="M60 62l136-14v12L60 74z" fill="#3a2010"/><rect x="6" y="88" width="190" height="42" fill="#fff"/>';
 const st=(x,y,w)=>{let r='';for(let k=0;k<6;k++)r+=`<path d="M${x} ${y+k*5}h${w}" stroke="#22160d" stroke-width=".8"/>`;for(let k=0;k<9;k++)r+=`<circle cx="${x+10+k*(w-18)/8}" cy="${y+[25,15,10,5,10,20,5,0,10][k]}" r="2.6" fill="#98280f"/>`;return r};
@@ -109,19 +113,23 @@ function strip(r,l,rr,width){
 const span=()=>[Math.max(0,Math.min(...rows.map(r=>r.box.l))-.004),Math.min(1,Math.max(...rows.map(r=>r.box.r))+.004)];
 
 async function load(f){
-  const url=URL.createObjectURL(f),im=new Image();
-  try{im.src=url;await im.decode();const k=Math.min(1,2800/Math.max(im.naturalWidth,im.naturalHeight));
+  const url=URL.createObjectURL(f);let im;
+  const open=src=>new Promise((ok,no)=>{const m=new Image(),t=setTimeout(()=>no(new Error('時間切れ')),20000);m.onload=()=>{clearTimeout(t);ok(m)};m.onerror=()=>{clearTimeout(t);no(new Error('画像を開けません'))};m.src=src});
+  try{
+    try{im=await open(url)}catch(e){im=await open(await new Promise((ok,no)=>{const q=new FileReader();q.onload=()=>ok(q.result);q.onerror=()=>no(q.error);q.readAsDataURL(f)}))}
+    const k=Math.min(1,2800/Math.max(im.naturalWidth,im.naturalHeight));
     const c=mk(Math.round(im.naturalWidth*k),Math.round(im.naturalHeight*k));c.getContext('2d',{willReadFrequently:true}).drawImage(im,0,0,c.width,c.height);
     const r={id:++n,name:f.name,c,...detect(c)};r.open=!r.ok;trim(r);return r}
   finally{URL.revokeObjectURL(url)}
 }
 async function add(list){
-  const fs=[...list].filter(f=>f.type.startsWith('image/')||/\.(png|jpe?g|heic|webp)$/i.test(f.name));if(!fs.length)return;
+  const fs=[...list];if(!fs.length){say('写真を受け取れませんでした。もう一度選んでください。');return}
+  say(fs.length+'枚を受け取りました');
   const num=new Set(fs.map(f=>f.name)).size===fs.length&&fs.every(f=>/\d/.test(f.name));
   fs.sort((a,b)=>num?a.name.localeCompare(b.name,'ja',{numeric:true}):a.lastModified-b.lastModified);
-  let bad=0;
-  for(let i=0;i<fs.length;i++){say(`読み込み中 ${i+1} / ${fs.length}`);await new Promise(r=>setTimeout(r));try{rows.push(await load(fs[i]))}catch(e){bad++}}
-  say(bad?`${bad}枚は読み込めませんでした。`:'');draw();
+  let bad=0,why='';
+  for(let i=0;i<fs.length;i++){say(`読み込み中 ${i+1} / ${fs.length}`);await new Promise(r=>setTimeout(r));try{rows.push(await load(fs[i]))}catch(e){bad++;why=e&&(e.message||e.name)||''}}
+  say(bad?`${bad}枚は読み込めませんでした（${why} / ${ver()}）。`:rows.length+'枚を読み込みました。下に譜面が出ます。');draw();
 }
 function draw(){
   $('edit').hidden=$('out').hidden=!rows.length;$('rows').replaceChildren();
@@ -181,7 +189,9 @@ async function makePdf(){
 }
 self.__pdf=makePdf;
 $('pdf').onclick=async()=>{if(!pages.length)return;const b=$('pdf');b.disabled=true;try{await dl.save({filename:'ギター譜面.pdf',data:await makePdf()})}catch(e){say('PDFは保存されませんでした。ページ画像の長押しでも保存できます。')}b.disabled=false};
-$('file').onchange=async e=>{const f=[...e.target.files];e.target.value='';await add(f)};
+// change が届かない場合に備えて、選ばれた写真を見張る
+let busy=false;const take=async()=>{const i=$('file');if(busy||!i.files||!i.files.length)return;busy=true;try{await add(i.files)}catch(e){oops(e)}finally{i.value='';busy=false}};
+$('file').addEventListener('change',take);$('file').addEventListener('input',take);setInterval(take,1000);
 $('rev').onclick=()=>{rows.reverse();draw()};$('clr').onclick=()=>{rows=[];say('');draw()};
 for(const i of ['num','dir']){try{const v=localStorage.getItem('fumen-'+i);if(v)$(i).value=v}catch(e){}
   $(i).onchange=()=>{try{localStorage.setItem('fumen-'+i,$(i).value)}catch(e){}if(rows.length)render()}}
@@ -189,7 +199,7 @@ addEventListener('dragover',e=>e.preventDefault());addEventListener('drop',e=>{e
 dl={async save({filename,data}){
   const f=new File([data],filename,{type:'application/pdf'});
   // iPad・iPhoneは共有画面（「ファイルに保存」やプリント）、それ以外は普通のダウンロード
-  if(navigator.maxTouchPoints>1&&navigator.canShare?.({files:[f]})){
+  if(navigator.maxTouchPoints>1&&navigator.canShare&&navigator.canShare({files:[f]})){
     try{await navigator.share({files:[f]});return}catch(e){if(e.name==='AbortError')return}
   }
   const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=filename;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(a.href),60000);
